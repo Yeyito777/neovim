@@ -1565,6 +1565,14 @@ static void glide_snap(TUIData *tui)
   }
 }
 
+/// The incoming region is half-open, the moving rectangle is inclusive.
+static bool glide_overlaps(TUIData *tui, Rect region)
+{
+  Rect g = tui->glide.rect;
+  return g.top < 0 || (region.top <= g.bot && region.bot > g.top
+                       && region.left <= g.right && region.right > g.left);
+}
+
 /// Handle the server's glide marker (see GLIDE_MARK). Returns false if
 /// `content` is not one, so it is written to the terminal as usual.
 static bool glide_arm(TUIData *tui, String content)
@@ -1597,10 +1605,7 @@ static bool glide_arm(TUIData *tui, String content)
       buf[len] = NUL;
       Rect r;
       if (sscanf(buf, "%d;%d;%d;%d", &r.top, &r.bot, &r.left, &r.right) == 4) {
-        // r.bot and r.right are exclusive; tui->glide.rect is inclusive.
-        Rect g = tui->glide.rect;
-        if (g.top < 0
-            || (r.top <= g.bot && r.bot > g.top && r.left <= g.right && r.right > g.left)) {
+        if (glide_overlaps(tui, r)) {
           glide_snap(tui);
         }
       } else {
@@ -1818,6 +1823,14 @@ void tui_grid_scroll(TUIData *tui, Integer g, Integer startrow, Integer endrow, 
                             || (tui->can_change_scroll_region
                                 && ((left == 0 && right == tui->width - 1) || has_lr_margins))));
 
+  // A terminal scroll replaces st's kept lines. In a split without side
+  // margins, an edit instead repaints the region in place, so only stop
+  // a glide over the rows and columns that changed.
+  if (armed < 0 && tui->glide.nterms > 0
+      && (can_scroll || glide_overlaps(tui, (Rect){ top, bot + 1, left, right + 1 }))) {
+    glide_snap(tui);
+  }
+
   if (can_scroll) {
     bool do_glide = armed >= 0 && glide_prepare(tui, top, bot, left, right);
     int scroll_left = band ? 0 : left;
@@ -1863,10 +1876,6 @@ void tui_grid_scroll(TUIData *tui, Integer g, Integer startrow, Integer endrow, 
       if (do_glide) {
         glide_move(tui, top, bot, (int)rows);
       }
-    } else if (tui->glide.nterms > 0) {
-      // Any unarmed region scroll (an edit like dd/o, or a non-gliding window)
-      // mutates the terminal's grid and kept lines without updating the glide.
-      glide_snap(tui);
     }
   } else {
     // Mark the moved region as invalid for redrawing later

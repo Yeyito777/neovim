@@ -659,6 +659,10 @@ def main():
         check("split window: rectangle is its columns", rect is not None
               and int(rect.group(1)) == 1 and int(rect.group(3)) == WIN_H
               and int(rect.group(2)) == 1 and int(rect.group(4)) < COLS, repr(out))
+        out = t.keys(b"\x05dd")
+        check("split: editing scrolled rows stops the glide even without terminal margins",
+              glides_any(out) == [1000] and out.find(SNAP) > out.find(b"2032;m;"),
+              (SNAP in out, glides_any(out)))
         check("marker never reaches the terminal", b"nvim-glide" not in t.log)
     finally:
         t.close()
