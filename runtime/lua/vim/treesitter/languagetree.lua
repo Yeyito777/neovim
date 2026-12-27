@@ -70,7 +70,7 @@ local entire_document_range = {
 ---| 'on_child_added'
 ---| 'on_child_removed'
 
----@alias ParserThreadState { timeout: integer? }
+---@alias ParserThreadState { timeout: integer?, suspended: vim.treesitter.LanguageTree? }
 
 --- @type table<TSCallbackNameOn,TSCallbackName>
 local TSCallbackNames = {
@@ -90,6 +90,7 @@ local TSCallbackNames = {
 ---@field private _processed_injection_region Range[]? Range for which injections have been processed
 ---@field private _opts table Options
 ---@field private _parser TSParser Parser for language
+---@field private _suspended boolean? Whether an async parse owns the parser
 ---Table of regions for which the tree is currently running an async parse
 ---@field private _ranges_being_parsed table<string, boolean>
 ---Table of callback queues, keyed by each region for which the callbacks should be run
@@ -417,6 +418,7 @@ function LanguageTree:_parse_regions(range, thread_state)
   local changes = {}
   local no_regions_parsed = 0
   local total_parse_time = 0
+  local spare
 
   -- If there are no ranges, set to an empty list
   -- so the included ranges in the parser are cleared.
@@ -428,46 +430,47 @@ function LanguageTree:_parse_regions(range, thread_state)
         or (self._trees[i] and intercepts_region(self._trees[i]:included_ranges(false), range))
       )
     then
-      self._parser:set_included_ranges(ranges)
-
-      local parse_time, tree, tree_changes = tcall(
-        self._parser.parse,
-        self._parser,
-        self._trees[i],
-        self._source,
-        true,
-        thread_state.timeout
-      )
-      while true do
-        if tree then
-          break
-        end
-        coroutine.yield(self._trees, false)
-
-        parse_time, tree, tree_changes = tcall(
-          self._parser.parse,
-          self._parser,
-          self._trees[i],
-          self._source,
-          true,
-          thread_state.timeout
-        )
+      -- TSParser resumes an interrupted parse on its next call, even when
+      -- given different ranges. A scroll during an async parse needs a
+      -- separate parser until that parse resumes or is cancelled.
+      local parser = self._parser
+      if self._suspended then
+        spare = spare or vim._create_ts_parser(self._lang)
+        parser = spare
       end
-
+      parser:set_included_ranges(ranges)
+      local previous = self._trees[i]
+      local parse_time, tree, tree_changes
+      repeat
+        parse_time, tree, tree_changes =
+          tcall(parser.parse, parser, previous, self._source, true, thread_state.timeout)
+        if not tree then
+          if parser == self._parser then
+            thread_state.suspended = self
+            self._suspended = true
+          end
+          coroutine.yield(self._trees, false)
+          if thread_state.suspended then
+            self._suspended = false
+            thread_state.suspended = nil
+          end
+        end
+      until tree
       self:_subtract_time(thread_state, parse_time)
 
-      self:_do_callback('changedtree', tree_changes, tree)
-      self._trees[i] = tree
-      vim.list_extend(changes, tree_changes)
-
-      total_parse_time = total_parse_time + parse_time
-      no_regions_parsed = no_regions_parsed + 1
-      self._valid_regions[i] = true
-      self._num_valid_regions = self._num_valid_regions + 1
-
-      if self._num_valid_regions == self._num_regions then
-        self._is_entirely_valid = true
+      -- The other request may have completed this same region too.
+      if not self._valid_regions[i] then
+        self:_do_callback('changedtree', tree_changes, tree)
+        self._trees[i] = tree
+        vim.list_extend(changes, tree_changes)
+        no_regions_parsed = no_regions_parsed + 1
+        self._valid_regions[i] = true
+        self._num_valid_regions = self._num_valid_regions + 1
+        if self._num_valid_regions == self._num_regions then
+          self._is_entirely_valid = true
+        end
       end
+      total_parse_time = total_parse_time + parse_time
     end
   end
 
@@ -607,16 +610,26 @@ function LanguageTree:_async_parse(range, on_parse)
   ---@type fun(): table<integer, TSTree>, boolean
   local parse = coroutine.wrap(self._parse)
 
+  local function cancel()
+    if thread_state.suspended then
+      thread_state.suspended._parser:reset()
+      thread_state.suspended._suspended = false
+      thread_state.suspended = nil
+    end
+  end
+
   local function step()
     if is_buffer_parser then
       if
         not vim.api.nvim_buf_is_valid(source --[[@as number]])
       then
+        cancel()
         return nil
       end
 
       -- If buffer was changed in the middle of parsing, reset parse state
       if buf.changedtick ~= ct then
+        cancel()
         ct = buf.changedtick
         total_parse_time = 0
         parse = coroutine.wrap(self._parse)
@@ -631,6 +644,7 @@ function LanguageTree:_async_parse(range, on_parse)
       self:_run_async_callbacks(range, nil, trees)
       return trees
     elseif total_parse_time > redrawtime then
+      cancel()
       self:_run_async_callbacks(range, 'TIMEOUT', nil)
       return nil
     else

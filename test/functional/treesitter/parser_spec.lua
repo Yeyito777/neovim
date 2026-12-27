@@ -314,6 +314,42 @@ describe('treesitter parser API', function()
     eq({ 2, 0, 2, 10 }, exec_lua([[return {parser:parse()[1]:root():named_child(2):range()}]]))
   end)
 
+  it('keeps a suspended Markdown parse separate from a scroll to another region', function()
+    exec_lua(function()
+      local first = ('[first](https://a.test) '):rep(512) .. 'end'
+      local last = '[last](https://b.test)'
+      vim.api.nvim_buf_set_lines(0, 0, -1, false, { first, '', last })
+      local parser = vim.treesitter.get_parser(0, 'markdown_inline')
+      parser:set_included_regions({ { { 0, 0, 0, #first } }, { { 2, 0, 2, #last } } })
+
+      -- Give the first region one nanosecond to force a yield inside TSParser.
+      local function suspend_first()
+        local state = { timeout = 1 }
+        local step = coroutine.wrap(function()
+          parser:_parse_regions({ 0, 1 }, state)
+        end)
+        local _, finished = step()
+        assert(finished == false)
+        state.timeout = nil
+        return step
+      end
+
+      local resume = suspend_first()
+      local trees = parser:parse({ 2, 3 })
+      resume()
+      assert(vim.deep_equal({ trees[2]:root():range() }, { 2, 0, 2, #last }))
+      assert(vim.deep_equal({ trees[1]:root():range() }, { 0, 0, 0, #first }))
+
+      -- If both requests finish the same region, the other is still unparsed.
+      parser:invalidate(true)
+      resume = suspend_first()
+      parser:parse({ 0, 1 })
+      resume()
+      assert(not parser:is_valid(true))
+      assert(parser:parse({ 2, 3 })[2])
+    end)
+  end)
+
   it('handles multiple async parse calls', function()
     insert([[printf("%s", "some text");]])
     feed('yy49999p')
