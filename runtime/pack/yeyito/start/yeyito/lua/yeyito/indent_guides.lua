@@ -106,6 +106,9 @@ local function compute(win, buf, toprow, botrow)
     sw = ts
   end
   local leftcol = api.nvim_win_call(win, vim.fn.winsaveview).leftcol
+  -- Overlay text is clipped at the window edge. Don't allocate a chunk
+  -- for every column of a long indent that extends beyond it.
+  local right = leftcol + api.nvim_win_get_width(win)
   local last = api.nvim_buf_line_count(buf) - 1
 
   -- Start from an unindented line above the view so the stack is right, and
@@ -168,7 +171,7 @@ local function compute(win, buf, toprow, botrow)
     local row = start + i - 1
     if row >= toprow and #tbl > leftcol then
       local vt, any = {}, false
-      for k = leftcol + 1, #tbl do
+      for k = leftcol + 1, math.min(#tbl, right) do
         if tbl[k] == SPACE then
           vt[#vt + 1] = { " " }
         else
@@ -248,6 +251,14 @@ function M.setup()
   local group = api.nvim_create_augroup("yeyito.indent_guides", { clear = true })
   api.nvim_create_autocmd("ColorScheme", { group = group, callback = highlights })
 
+  api.nvim_create_autocmd("WinClosed", {
+    group = group,
+    callback = function(args)
+      local win = tonumber(args.match)
+      drawing[win], drawn_key[win] = nil, nil
+    end,
+  })
+
   -- A line's guides depend on the lines around it, but Neovim only redraws
   -- the lines that changed: before the screen is drawn, work out which other
   -- lines' guides an edit changed and have those drawn too, in the same
@@ -295,8 +306,9 @@ function M.setup()
       end
       -- The guides only depend on the text and the view: a cursor move draws
       -- the same ones again.
-      local key = ("%d:%d:%d:%d:%d:%d"):format(buf, api.nvim_buf_get_changedtick(buf), toprow, botrow,
-        api.nvim_win_call(win, vim.fn.winsaveview).leftcol, vim.bo[buf].tabstop * 1000 + vim.bo[buf].shiftwidth)
+      local key = ("%d:%d:%d:%d:%d:%d:%d"):format(buf, api.nvim_buf_get_changedtick(buf), toprow, botrow,
+        api.nvim_win_get_width(win), api.nvim_win_call(win, vim.fn.winsaveview).leftcol,
+        vim.bo[buf].tabstop * 1000 + vim.bo[buf].shiftwidth)
       if drawn_key[win] ~= key then
         drawn_key[win] = key
         drawing[win] = compute(win, buf, toprow, botrow)
