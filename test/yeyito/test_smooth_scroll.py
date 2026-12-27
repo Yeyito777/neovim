@@ -413,7 +413,10 @@ def floats():
         out = t.keys(b"\x15", idle=0.15)
         check("card: CTRL-U glides back", glides(out) == [-(WIN_H // 2) * 1000], repr(out[-200:]))
         check("card: the marker never reaches the terminal", b"nvim-glide" not in t.log)
-        t.keys(b"\x1b", idle=0.2)
+        out = t.keys(b"\x05\x1b", idle=0.2)
+        check("card dismissed mid-glide: uncovered text stops with the surrounding rows",
+              glides_any(out) == [1000] and out.find(SNAP) > out.find(b"2032;m;"),
+              (glides_any(out), SNAP in out))
         out = t.keys(b"\x05", idle=0.15)
         rects = RECT_LIST.search(out)
         check("card gone: the whole window moves again", glides(out) == [1000] and rects is not None
@@ -462,6 +465,18 @@ def floats():
         check("a float over all of it: same screen", same_screen() == [], same_screen())
         lua_do("FL.closeall(); return 1")
         t.read(0.2)
+
+        # Only a float overlapping the gliding split can leave a stationary
+        # patch behind. Its right border counts, even at one column.
+        t.keys(b":vsplit\r\x17l")
+        lua_do("vim.keymap.set('n', 'X', FL.closeall); return 1")
+        for distance, stop in ((12, False), (11, True)):
+            lua_do("FL.open(5, vim.api.nvim_win_get_position(0)[2] - %d, 10, 3, { border = 'single' }); return 1" % distance)
+            t.read(0.15)
+            out = t.keys(b"\x05X", idle=0.15)
+            check("closing a bordered float over %d column(s) of the split" % (12 - distance),
+                  glides_any(out) == [1000] and (SNAP in out) == stop, (glides_any(out), SNAP in out))
+            check("split after closing float: same screen", same_screen() == [], same_screen())
     finally:
         t.close()
 
