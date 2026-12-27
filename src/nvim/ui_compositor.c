@@ -15,6 +15,7 @@
 #include "nvim/api/private/defs.h"
 #include "nvim/ascii_defs.h"
 #include "nvim/buffer_defs.h"
+#include "nvim/drawscreen.h"
 #include "nvim/globals.h"
 #include "nvim/grid.h"
 #include "nvim/highlight.h"
@@ -131,6 +132,14 @@ void ui_comp_layers_adjust(size_t layer_idx, bool raise)
   layer->pending_comp_index_update = true;
 }
 
+// A float can uncover text that stayed fixed during a glide. Use the
+// previous composited bounds, including borders, even after a resize.
+static void snap_before_uncover(ScreenGrid *grid)
+{
+  glide_snap_region(grid->comp_row, grid->comp_row + grid->comp_height,
+                    grid->comp_col, grid->comp_col + grid->comp_width);
+}
+
 /// Places `grid` at (col,row) position with (width * height) size.
 /// Adds `grid` as the top layer if it is a new layer.
 ///
@@ -146,6 +155,9 @@ bool ui_comp_put_grid(ScreenGrid *grid, int row, int col, int height, int width,
   if (grid->comp_index != 0) {
     moved = (row != grid->comp_row) || (col != grid->comp_col);
     if (ui_comp_should_draw()) {
+      if (moved || height < grid->comp_height || width < grid->comp_width) {
+        snap_before_uncover(grid);
+      }
       // Redraw the area covered by the old position, and is not covered
       // by the new position. Disable the grid so that compose_area() will not
       // use it.
@@ -233,6 +245,7 @@ void ui_comp_remove_grid(ScreenGrid *grid)
   grid->comp_index = 0;
   grid->pending_comp_index_update = true;
 
+  snap_before_uncover(grid);
   // recompose the area under the grid
   // inefficient when being overlapped: only draw up to grid->comp_index
   ui_comp_compose_grid(grid);

@@ -2591,7 +2591,13 @@ static void win_glide_snap(win_T *wp)
     left = col + grid->comp_col;
     right = left + checked_width;
   }
-  if (bot <= top || right <= left) {
+  glide_snap_region(top, bot, left, right);
+}
+
+/// Stop a glide over a changed screen rectangle (bottom and right exclusive).
+void glide_snap_region(int top, int bot, int left, int right)
+{
+  if (!glide_maybe_active || bot <= top || right <= left) {
     return;
   }
   if (top >= glide_last_bot || bot <= glide_last_top

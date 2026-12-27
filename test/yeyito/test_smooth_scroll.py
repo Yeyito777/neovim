@@ -477,6 +477,24 @@ def floats():
             check("closing a bordered float over %d column(s) of the split" % (12 - distance),
                   glides_any(out) == [1000] and (SNAP in out) == stop, (glides_any(out), SNAP in out))
             check("split after closing float: same screen", same_screen() == [], same_screen())
+
+        # The split loses the same border when a float moves or is hidden.
+        for action, code in (
+            ("hide", "vim.api.nvim_win_set_config(w, { hide = true })"),
+            ("move", "vim.api.nvim_win_set_config(w, { relative = 'editor', row = 5, col = 5 })"),
+            ("shrink", "vim.api.nvim_win_set_config(w, { width = 9 })"),
+            ("close without autocmds", "vim.cmd('noautocmd lua FL.closeall()')"),
+        ):
+            lua_do("local w = FL.open(5, vim.api.nvim_win_get_position(0)[2] - 11, 10, 3, { border = 'single' }); "
+                   "vim.keymap.set('n', 'X', function() " + code + " end); return 1")
+            t.read(0.15)
+            out = t.keys(b"\x05X", idle=0.15)
+            check(action + " float: stop over the old rectangle",
+                  glides_any(out) == [1000] and out.find(SNAP) > out.find(b"2032;m;"),
+                  (glides_any(out), SNAP in out))
+            check(action + " float: same screen", same_screen() == [], same_screen())
+            lua_do("FL.closeall(); return 1")
+            t.read(0.15)
     finally:
         t.close()
 
