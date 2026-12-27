@@ -370,8 +370,17 @@ local function attach(buf)
       shift(state.todo, row, old_rows, new_rows)
     end,
   })
+  -- :edit! and :bunload keep buffer-local mappings, including overrides
+  -- installed after the previous attach.
+  local existing = {}
+  for _, m in ipairs(api.nvim_buf_get_keymap(buf, 'n')) do
+    existing[m.lhsraw] = true
+    if m.lhsrawalt then existing[m.lhsrawalt] = true end
+  end
   local function map(lhs, rhs, desc)
-    state.maps[desc] = true
+    local key = vim.keycode(lhs)
+    if existing[key] then return end
+    state.maps[key] = rhs
     vim.keymap.set('n', lhs, rhs, { buffer = buf, silent = true, desc = desc })
   end
   map('<CR>', M.enter, 'Open Markdown link (otherwise normal Enter)')
@@ -404,7 +413,10 @@ local function detach(buf)
   end
   -- Leave any mappings that have since been replaced alone.
   for _, map in ipairs(api.nvim_buf_get_keymap(buf, 'n')) do
-    if state.maps[map.desc] then vim.keymap.del('n', map.lhs, { buffer = buf }) end
+    local rhs = state.maps[map.lhsraw]
+    if rhs and rhs == (map.callback or map.rhs) then
+      vim.keymap.del('n', map.lhs, { buffer = buf })
+    end
   end
   pcall(api.nvim_buf_del_user_command, buf, 'MarkdownLinkToggle')
   pcall(api.nvim_buf_del_user_command, buf, 'MarkdownLinksToggle')

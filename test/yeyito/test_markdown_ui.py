@@ -51,8 +51,13 @@ try:
         n.command("edit! " + n.funcs.fnameescape(path))
         buf = n.current.buffer.number
         assert "[short] tail" in screen()
+        # A reload reattaches the plugin. Keep the buffer's own overrides,
+        # even when the user retained the description of the original map.
+        n.exec_lua("""vim.keymap.set("n", "gx", ":echo 1<CR>",
+                      { buf = 0, desc = "Open Markdown link" })""")
         write_link("a much longer label")
         n.command("edit!")
+        assert n.funcs.maparg("gx", "n") == ":echo 1<CR>"
         s = screen()
         assert "[a much longer label] tail" in s,repr(s)
         n.current.window.cursor=(1,2)
@@ -67,13 +72,15 @@ try:
         n.input("0aMore \x1b")
         s = screen()
         assert "[More new] tail" in s,repr(s)
-        n.command('nnoremap <buffer> gx :echo 1<CR>')
+        assert n.funcs.maparg("gx", "n") == ":echo 1<CR>"
         n.command("set filetype=text")
         s = screen()
         assert "[More new](https://reload.test) tail" in s,repr(s)
         assert not n.exec_lua("return vim.fn.maparg(' me', 'n', false, true).buffer")
         assert n.funcs.maparg("gx", "n") == ":echo 1<CR>"
+        assert not n.exec_lua("return vim.fn.maparg('<LeftMouse>', 'n', false, true).buffer")
         n.command("set filetype=markdown")
+        assert n.funcs.maparg("gx", "n") == ":echo 1<CR>"
         s = screen()
         assert "[More new] tail" in s,repr(s)
     print('PASS: rendered labels, native visible-width wrapping, mouse, Enter, one/all expansion, non-link Enter')
