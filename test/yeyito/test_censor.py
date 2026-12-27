@@ -34,6 +34,7 @@ def main():
         'export COOKIE="a=1; b={\"k\":\"jv-111secretD\"}; c=tail-222secretE"',
         'export PEM="-----BEGIN KEY-----',
         "pemline1-333secretF",
+        "",
         "pemline2-444secretG",
         '-----END KEY-----"',
         "echo after the key",
@@ -65,8 +66,12 @@ def main():
         s.feed(t.keys(b"/pemline2\r"))
         text = screen_text(s)
         check("the cursor in it: all of it shows", "pemline1-333secretF" in text and "pemline2-444secretG" in text and "BEGIN" in text, text)
+        s.feed(t.keys(b"\x0c"))  # repaint the entire revealed value
+        s.feed(t.keys(b"k"))
+        check("on a blank line inside the quoted value: it stays visible",
+              "secretF" in screen_text(s) and "secretG" in screen_text(s))
         s.feed(t.keys(b"G"))
-        check("and off it, all dots again", "secretF" not in screen_text(s))
+        check("and off it, all dots again", "secretF" not in screen_text(s) and "secretG" not in screen_text(s))
         check("single quotes too", "sv-000secretC" not in text, text)
         check("a comment isn't an assignment", "cv-789notsecret" in text, text)
         s.feed(t.keys(b"5G0fq"))

@@ -46,7 +46,9 @@ local function regions(buf)
   end
   local rows, id = {}, 0
   local function add(row, from, to)
-    if to > from then
+    -- Keep even an empty row in an open quote. under_cursor() follows
+    -- adjacent rows with the same id to redraw the whole value on exit.
+    if to >= from then
       rows[row] = rows[row] or {}
       table.insert(rows[row], { from, to, id })
     end
