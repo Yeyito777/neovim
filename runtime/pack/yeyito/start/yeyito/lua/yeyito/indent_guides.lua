@@ -18,7 +18,7 @@ local exclude_bt = { terminal = true, nofile = true, quickfix = true, prompt = t
 
 local end_reg = vim.regex([[^\s*\(}\|]\|)\|end\)]])
 
--- indent-blankline's indent.get(): one entry per leading-whitespace column.
+-- indent-blankline's indent.get(): one entry per visible leading-whitespace column.
 -- `state.stack` holds the widths of the enclosing (open) indents.
 local byte = string.byte
 
@@ -44,6 +44,7 @@ end
 
 local function classify(ws, sw, ts, state)
   local tbl = {}
+  local left, right = state.left, state.right
   local spaces, tabs, extra, since_tab = 0, 0, 0, 0
   local cap = state.stack[#state.stack] or 0
   if state.cap then
@@ -51,30 +52,29 @@ local function classify(ws, sw, ts, state)
     state.cap = false
   end
   for i = 1, #ws do
+    local col = spaces + tabs
     if byte(ws, i) == 9 then
       local width = ts - ((since_tab + extra - ts) % ts)
       tabs = tabs + width
-      tbl[#tbl + 1] = TAB
-      for _ = 2, width do
+      if col >= left and col < right then tbl[#tbl + 1] = TAB end
+      for _ = math.max(left, col + 1), math.min(right, col + width) - 1 do
         tbl[#tbl + 1] = SPACE
       end
       since_tab = 0
     else
-      local mod = (spaces + tabs + extra) % sw
-      if contains(state.stack, spaces + tabs) then
-        tbl[#tbl + 1] = INDENT
+      local mod = (col + extra) % sw
+      local kind = SPACE
+      if contains(state.stack, col) then
+        kind = INDENT
         extra = extra + mod
       elseif mod == 0 then
-        if #tbl < cap then
-          tbl[#tbl + 1] = INDENT
-          extra = extra + mod
+        if col < cap then
+          kind = INDENT
         else
           state.cap = true
-          tbl[#tbl + 1] = SPACE
         end
-      else
-        tbl[#tbl + 1] = SPACE
       end
+      if col >= left and col < right then tbl[#tbl + 1] = kind end
       spaces = spaces + 1
       since_tab = since_tab + 1
     end
@@ -106,8 +106,9 @@ local function compute(win, buf, toprow, botrow)
     sw = ts
   end
   local leftcol = api.nvim_win_call(win, vim.fn.winsaveview).leftcol
-  -- Overlay text is clipped at the window edge. Don't allocate a chunk
-  -- for every column of a long indent that extends beyond it.
+  -- Track the full width for the indent stack but store only what fits.
+  -- A closing block after a blank may consult the preceding column.
+  local left = math.max(0, leftcol - 1)
   local right = leftcol + api.nvim_win_get_width(win)
   local last = api.nvim_buf_line_count(buf) - 1
 
@@ -123,7 +124,7 @@ local function compute(win, buf, toprow, botrow)
   local start = first + s - 1
   local lines = vim.list_slice(all, s)
 
-  local state = { stack = {}, cap = false }
+  local state = { stack = {}, cap = false, left = left, right = right }
   local rows, prev_tbl, blank_tbl, blanks_left = {}, {}, nil, 0
   for i = 1, math.min(#lines, botrow - start + 1) do
     local line = lines[i]
@@ -149,8 +150,8 @@ local function compute(win, buf, toprow, botrow)
       local width
       tbl, width = classify(ws, sw, ts, state)
       push(state, width, false)
-      if end_reg:match_str(lines[j]) then
-        local top = state.stack[#state.stack]
+      if width >= left and width < right and end_reg:match_str(lines[j]) then
+        local top = width - left
         local trail, trail_ws = prev_tbl[top + 1], prev_tbl[top]
         if trail then
           tbl[#tbl + 1] = trail
@@ -169,9 +170,9 @@ local function compute(win, buf, toprow, botrow)
     prev_tbl = tbl
 
     local row = start + i - 1
-    if row >= toprow and #tbl > leftcol then
+    if row >= toprow and #tbl > leftcol - left then
       local vt, any = {}, false
-      for k = leftcol + 1, math.min(#tbl, right) do
+      for k = leftcol - left + 1, #tbl do
         if tbl[k] == SPACE then
           vt[#vt + 1] = { " " }
         else

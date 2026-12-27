@@ -38,6 +38,22 @@ local function run()
   vim.cmd("normal! 2G20zl")
   vim.cmd("redraw!")
   assert(vim.fn.screenstring(2, width - 1) == "│", "missing guides after horizontal scroll")
+
+  -- A million display columns, with the view far from the start. The
+  -- temporary classification must be bounded too, not just the extmark.
+  vim.bo.tabstop = 32
+  api.nvim_buf_set_lines(0, 1, 2, false, { ("\t"):rep(32768) .. "end" })
+  vim.fn.winrestview({ lnum = 2, col = 4096, leftcol = 4096 * 32 })
+  collectgarbage("collect")
+  collectgarbage("stop")
+  local before = collectgarbage("count")
+  vim.cmd("redraw!")
+  local kib = collectgarbage("count") - before
+  collectgarbage("restart")
+  print("redraw KiB", kib)
+  assert(kib < 4096, "classified off-screen columns")
+  local first = (-vim.fn.winsaveview().leftcol) % 32 + 1
+  assert(vim.fn.screenstring(2, first) == "│", "missing guide after distant horizontal scroll")
 end
 
 local ok, err = pcall(run)
