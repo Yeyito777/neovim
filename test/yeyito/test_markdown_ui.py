@@ -1,4 +1,4 @@
-import os, pynvim
+import os, pynvim, tempfile
 argv = [os.environ.get('NVIM_TEST_BIN', 'nvim'), '-n', '--embed']
 if os.environ.get('NVIM_TEST_SSH'): argv = ['ssh', '-T', os.environ['NVIM_TEST_SSH']] + argv
 n = pynvim.attach('child', argv=argv)
@@ -40,6 +40,42 @@ try:
         s=screen()
         assert '[Robot Vision and Learning] · [Lab joining FAQ]' in s,repr(s)
         assert n.api.win_text_height(0,{'start_row':0,'end_row':0})['all']==1
+    # :edit! and :bunload keep the buffer number. A new read must not
+    # inherit yesterday's conceal ranges or expanded-link positions.
+    with tempfile.TemporaryDirectory() as directory:
+        path = os.path.join(directory, "reload.md")
+        def write_link(label):
+            with open(path, "w") as f:
+                f.write("[" + label + "](https://reload.test) tail\n")
+        write_link("short")
+        n.command("edit! " + n.funcs.fnameescape(path))
+        buf = n.current.buffer.number
+        assert "[short] tail" in screen()
+        write_link("a much longer label")
+        n.command("edit!")
+        s = screen()
+        assert "[a much longer label] tail" in s,repr(s)
+        n.current.window.cursor=(1,2)
+        n.input(' me')
+        assert "https://reload.test" in screen()
+        n.command("enew")
+        n.command("bunload " + str(buf))
+        write_link("new")
+        n.command("edit " + n.funcs.fnameescape(path))
+        s = screen()
+        assert n.current.buffer.number == buf and "[new] tail" in s,repr(s)
+        n.input("0aMore \x1b")
+        s = screen()
+        assert "[More new] tail" in s,repr(s)
+        n.command('nnoremap <buffer> gx :echo 1<CR>')
+        n.command("set filetype=text")
+        s = screen()
+        assert "[More new](https://reload.test) tail" in s,repr(s)
+        assert not n.exec_lua("return vim.fn.maparg(' me', 'n', false, true).buffer")
+        assert n.funcs.maparg("gx", "n") == ":echo 1<CR>"
+        n.command("set filetype=markdown")
+        s = screen()
+        assert "[More new] tail" in s,repr(s)
     print('PASS: rendered labels, native visible-width wrapping, mouse, Enter, one/all expansion, non-link Enter')
 finally:
     try: n.command('qa!')

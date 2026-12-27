@@ -253,7 +253,7 @@ function M.refresh(buf, full)
   end
   span = not full and edits.take(buf, 'links') or nil
   local refs = state.refs
-  if not span
+  if not refs or not span
     or #api.nvim_buf_get_extmarks(buf, refs_ns, { span[1], 0 }, { span[2], -1 }, { limit = 1 }) > 0
     or #definitions(parser, span[1], span[2]) > 0
   then
@@ -361,15 +361,17 @@ end
 
 local function attach(buf)
   if states[buf] then return end
-  states[buf] = { all = false, todo = {} }
+  local state = { all = false, todo = {}, maps = {} }
+  states[buf] = state
   edits.track(buf)
   api.nvim_buf_attach(buf, false, {
     on_bytes = function(_, b, _, row, _, _, old_rows, _, _, new_rows)
-      if not states[b] then return true end
-      shift(states[b].todo, row, old_rows, new_rows)
+      if states[b] ~= state then return true end
+      shift(state.todo, row, old_rows, new_rows)
     end,
   })
   local function map(lhs, rhs, desc)
+    state.maps[desc] = true
     vim.keymap.set('n', lhs, rhs, { buffer = buf, silent = true, desc = desc })
   end
   map('<CR>', M.enter, 'Open Markdown link (otherwise normal Enter)')
@@ -385,9 +387,27 @@ local function attach(buf)
   -- Once it's drawn (only the view was parsed for that), parse the rest in
   -- the background, 3 ms at a time: scrolling then has nothing to parse.
   vim.schedule(function()
+    if states[buf] ~= state or not api.nvim_buf_is_loaded(buf) then return end
     local ok, parser = pcall(vim.treesitter.get_parser, buf, 'markdown')
-    if ok and api.nvim_buf_is_valid(buf) then parser:parse(true, function() end) end
+    if ok and parser then parser:parse(true, function() end) end
   end)
+end
+
+-- :edit! and :bunload discard the edit callbacks but keep the buffer
+-- number and extmarks. A change of filetype can also reuse the buffer.
+local function detach(buf)
+  local state = states[buf]
+  states[buf] = nil
+  if not state or not api.nvim_buf_is_loaded(buf) then return end
+  for _, id in ipairs({ ns, refs_ns, expanded_ns }) do
+    api.nvim_buf_clear_namespace(buf, id, 0, -1)
+  end
+  -- Leave any mappings that have since been replaced alone.
+  for _, map in ipairs(api.nvim_buf_get_keymap(buf, 'n')) do
+    if state.maps[map.desc] then vim.keymap.del('n', map.lhs, { buffer = buf }) end
+  end
+  pcall(api.nvim_buf_del_user_command, buf, 'MarkdownLinkToggle')
+  pcall(api.nvim_buf_del_user_command, buf, 'MarkdownLinksToggle')
 end
 
 function M.setup()
@@ -402,7 +422,9 @@ function M.setup()
   local group = api.nvim_create_augroup('MarkdownLinks', { clear = true })
   api.nvim_create_autocmd('ColorScheme', { group = group, callback = highlights })
   api.nvim_create_autocmd('FileType', {
-    group = group, pattern = 'markdown', callback = function(args) attach(args.buf) end,
+    group = group, callback = function(args)
+      if args.match == 'markdown' then attach(args.buf) else detach(args.buf) end
+    end,
   })
   api.nvim_create_autocmd({ 'TextChanged', 'TextChangedI', 'TextChangedP' }, {
     group = group, callback = function(args) M.refresh(args.buf) end,
@@ -427,8 +449,8 @@ function M.setup()
       end
     end,
   })
-  api.nvim_create_autocmd('BufWipeout', {
-    group = group, callback = function(args) states[args.buf] = nil end,
+  api.nvim_create_autocmd({ 'BufUnload', 'BufWipeout' }, {
+    group = group, callback = function(args) detach(args.buf) end,
   })
   -- Also supports loading this module into an already-open Markdown buffer.
   for _, buf in ipairs(api.nvim_list_bufs()) do
