@@ -140,5 +140,24 @@ keys("K")
 check("K isn't hover there", cursor()[1] == here and hovered == 1, { cursor(), hovered })
 vim.lsp.get_client_by_id(client):stop(true)
 
+-- Mark previews use the original buffer. Its local keys must survive.
+local editor = api.nvim_get_current_win()
+local quit = function() end
+vim.keymap.set("n", "q", quit, { buffer = true })
+vim.keymap.set("n", "<Esc>", "gg", { buffer = true })
+keys("ma")
+for _, key in ipairs({ "q", "<Esc>" }) do
+  keys("m:a")
+  check("m:a opens a preview", api.nvim_get_current_win() ~= editor)
+  keys(key)
+  check(key .. " closes the preview", api.nvim_get_current_win() == editor)
+  check("the local q callback survives", vim.fn.maparg("q", "n", false, true).callback == quit)
+  check("the local Esc mapping survives", vim.fn.maparg("<Esc>", "n", false, true).rhs == "gg")
+end
+keys("m:a")
+vim.keymap.set("n", "q", "G", { buffer = true })
+keys("<Esc>")
+check("a newer mapping takes precedence", vim.fn.maparg("q", "n", false, true).rhs == "G")
+
 io.stdout:write(failures .. " failure(s)\n")
 vim.cmd(failures == 0 and "qa!" or "cq!")

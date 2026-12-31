@@ -177,17 +177,28 @@ local function preview()
   })
   api.nvim_win_set_cursor(win, { pos[2], math.max(pos[3] - 1, 0) })
   vim.cmd("normal! zz")
+  -- The preview shares its buffer with the editor. Restore the mappings
+  -- we borrowed while WinLeave still has that buffer current.
+  local saved = {}
+  local function close()
+    pcall(api.nvim_win_close, win, true)
+  end
   for _, key in ipairs({ "q", "<Esc>" }) do
-    vim.keymap.set("n", key, function()
-      pcall(api.nvim_win_close, win, true)
-    end, { buffer = buf, nowait = true })
+    saved[key] = vim.fn.maparg(key, "n", false, true)
+    vim.keymap.set("n", key, close, { buffer = buf, nowait = true })
   end
   api.nvim_create_autocmd("WinLeave", {
     once = true,
     callback = function()
-      pcall(api.nvim_win_close, win, true)
-      pcall(vim.keymap.del, "n", "q", { buffer = buf })
-      pcall(vim.keymap.del, "n", "<Esc>", { buffer = buf })
+      for key, mapping in pairs(saved) do
+        if vim.fn.maparg(key, "n", false, true).callback == close then
+          vim.keymap.del("n", key, { buffer = buf })
+          if mapping.buffer == 1 then
+            vim.fn.mapset("n", false, mapping)
+          end
+        end
+      end
+      close()
     end,
   })
 end
