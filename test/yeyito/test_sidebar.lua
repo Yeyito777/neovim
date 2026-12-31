@@ -245,7 +245,7 @@ local function search_steps()
     -- this Enter comes before it lands.
     local dir = vim.fs.normalize(vim.fn.tempname())
     vim.fn.mkdir(dir .. "/docs", "p")
-    for _, f in ipairs({ "README.md", "docs/guide.md", "new\nline.txt" }) do
+    for _, f in ipairs({ "README.md", "docs/guide.md", "new\nline.txt", "docs/Árbol.txt", "docs/Kilo.txt" }) do
       vim.fn.writefile({ "x" }, dir .. "/" .. f)
     end
     S.locked = dir .. "/locked" -- can't be listed: the search goes on without it
@@ -263,6 +263,14 @@ local function search_steps()
     check("a newline in a name shows as ?", vim.tbl_contains(S.tree, "  new?line.txt"), S.tree)
     check("Enter before the index is built: the match once it lands", vim.deep_equal(lines(), { "  docs/guide.md" })
       and selected() == "docs/guide.md", { lines(), selected() })
+    send("/árb<CR>")
+  end)
+  step(function()
+    check("case-insensitive accented filename", selected() == "docs/Árbol.txt", lines())
+    send("/DOCS/ki<CR>")
+  end)
+  step(function()
+    check("case-insensitive path when lowercasing changes byte length", selected() == "docs/Kilo.txt", lines())
     vim.uv.fs_chmod(S.locked, 448) -- 0700, so Nvim can delete its temp dir
     vim.cmd("tabclose")
   end)

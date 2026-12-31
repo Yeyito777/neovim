@@ -215,6 +215,23 @@ function M._order_file(path)
   order_file, order = path or vim.fn.stdpath("state") .. "/sidebar-order.json", nil
 end
 
+--- Printable ASCII: as many columns as bytes. (A byte loop: LuaJIT compiles
+--- it, but not a pattern with a character class, which costs 50x more.)
+local function plain(text)
+  for i = 1, #text do
+    local c = text:byte(i)
+    if c < 32 or c > 126 then
+      return false
+    end
+  end
+  return true
+end
+
+-- Keep the common ASCII case in Lua. string.lower misses accented names.
+local function lower(text)
+  return plain(text) and text:lower() or vim.fn.tolower(text)
+end
+
 local function scan(dir)
   local list = {}
   local handle = uv.fs_scandir(dir)
@@ -231,7 +248,7 @@ local function scan(dir)
         local stat = uv.fs_stat(path)
         is_dir = stat ~= nil and stat.type == "directory"
       end
-      list[#list + 1] = { name = name, lname = name:lower(), path = path, dir = is_dir }
+      list[#list + 1] = { name = name, lname = lower(name), path = path, dir = is_dir }
     end
   end
   table.sort(list, function(a, b)
@@ -283,7 +300,7 @@ local function tree_less(a, b)
       if da ~= db then
         return da
       end
-      local la, lb = pa:lower(), pb:lower()
+      local la, lb = lower(pa), lower(pb)
       if la ~= lb then
         return la < lb
       end
@@ -330,7 +347,7 @@ local function add_kid(kids, parent, name, dir)
     items = {}
     kids[parent] = items
   end
-  items[#items + 1] = { name = name, lname = name:lower(), dir = dir }
+  items[#items + 1] = { name = name, lname = lower(name), dir = dir }
 end
 
 --- git's view of the project: tracked and untracked files, not ignored ones.
@@ -894,7 +911,7 @@ local function haystack(index, path, check)
   if not hay then
     local parts, starts, at = {}, {}, 1
     for i, e in ipairs(index) do
-      local s = path and e.rel:lower() or e.lname
+      local s = path and lower(e.rel) or e.lname
       parts[i], starts[i] = s, at
       at = at + #s + 1
       if check then
@@ -992,7 +1009,7 @@ local function matches(query)
   end
   local hay = haystack(index, query:find("/", 1, true) ~= nil)
   local text, starts, last = hay.text, hay.starts, #index
-  local lq = query:lower()
+  local lq = lower(query)
   out = {}
   local i, from = 1, 1
   while last > 0 do
@@ -1134,18 +1151,6 @@ end
 
 -- Columns of "…" ('ambiwidth'), read again by each render.
 local ellipsis = 1
-
---- Printable ASCII: as many columns as bytes. (A byte loop: LuaJIT compiles
---- it, but not a pattern with a character class, which costs 50x more.)
-local function plain(text)
-  for i = 1, #text do
-    local c = text:byte(i)
-    if c < 32 or c > 126 then
-      return false
-    end
-  end
-  return true
-end
 
 local function truncate(text, width)
   local ascii = plain(text)
@@ -1307,15 +1312,24 @@ local function highlight_matches()
       if not rows[row + 1] then
         return -- "no matches"
       end
-      local line = (api.nvim_buf_get_lines(b, row, row + 1, false)[1] or ""):lower()
+      local original = api.nvim_buf_get_lines(b, row, row + 1, false)[1] or ""
+      local line = lower(original)
+      -- A lowercase letter can use fewer or more bytes (K becomes k).
+      -- Extmark columns count bytes in the original line.
+      local function column(offset)
+        if line == original or plain(original) then
+          return offset
+        end
+        return vim.str_byteindex(original, "utf-32", vim.str_utfindex(line, "utf-32", offset))
+      end
       local from = 1
       while true do
         local s, e = line:find(shown_query, from, true)
         if not s then
           break
         end
-        api.nvim_buf_set_extmark(b, match_ns, row, s - 1, {
-          end_col = e,
+        api.nvim_buf_set_extmark(b, match_ns, row, column(s - 1), {
+          end_col = column(e),
           hl_group = "YeyitoSidebarMatch",
           priority = 300,
           ephemeral = true,
@@ -1381,7 +1395,7 @@ function render(keep_path)
     vim.bo[buf].modifiable = false
     shown.buf, shown.lines = buf, lines
   end
-  shown_query = query and query:lower() or nil
+  shown_query = query and lower(query) or nil
   if win then
     local bar_text = header()
     if vim.wo[win].winbar ~= bar_text then

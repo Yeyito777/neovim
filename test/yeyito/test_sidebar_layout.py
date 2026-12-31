@@ -46,7 +46,7 @@ def main():
     tmp = tempfile.mkdtemp(prefix="nvim-sidebar-layout-")
     project = os.path.join(tmp, "project")
     os.makedirs(os.path.join(project, "src"))
-    for f in ("src/main.c", "README.md"):
+    for f in ("src/main.c", "README.md", "Kilo.txt", "zilo.txt"):
         open(os.path.join(project, f), "w").write("x\n")
     layout_file = os.path.join(tmp, "layout.lua")
     open(layout_file, "w").write(LAYOUT)
@@ -92,6 +92,14 @@ def main():
         attrs = expr("json_encode([screenstring(2, 7), screenattr(2, 3), screenattr(2, 7), screenattr(2, 8)])")
         check("matches are highlighted where they are drawn",
               attrs is not None and attrs[0] == "m" and attrs[2] != attrs[1] and attrs[3] == attrs[1], attrs)
+        t.keys(b"\x1b")
+
+        # Backward search selects zilo.txt. The first row's K lowercases to
+        # one byte, but the highlight on "ilo" still starts after three.
+        t.keys(b"?ilo")
+        attrs = expr("json_encode([screenstring(2, 4), screenattr(2, 3), screenattr(2, 4), screenattr(2, 6), screenattr(2, 7)])")
+        check("highlight columns after a Unicode case change",
+              attrs is not None and attrs[0] == "i" and attrs[1] == attrs[4] and attrs[2] == attrs[3] != attrs[1], attrs)
         t.keys(b"\x1b")
 
         t.keys(b"\t:echomsg 'one' | echomsg 'two' | echomsg 'three'\r")
