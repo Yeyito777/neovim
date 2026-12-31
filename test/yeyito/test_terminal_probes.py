@@ -71,10 +71,14 @@ def start(label, slow, full_config=False):
                 output.extend(chunk)
             elif process.poll() is not None:
                 break
-        if process.poll() is None:
+        # PTY EOF can arrive just before waitpid sees a clean exit. Give
+        # the child the remainder of the same deadline to finish exiting.
+        try:
+            process.wait(timeout=max(0, 25 - (time.monotonic() - started)))
+        except subprocess.TimeoutExpired:
             timed_out = True
             process.kill()
-        process.wait()
+            process.wait()
     finally:
         os.close(master)
     (report_dir / (label + ".pty")).write_bytes(output)
