@@ -18,7 +18,8 @@ local function walk(node, callback)
 end
 
 local function label_key(s)
-  return s:gsub('^%[', ''):gsub('%]$', ''):gsub('%s+', ' '):gsub('^ ', ''):gsub(' $', ''):lower()
+  local key = s:gsub('^%[', ''):gsub('%]$', ''):gsub('%s+', ' '):gsub('^ ', ''):gsub(' $', '')
+  return vim.fn.tolower(key)
 end
 
 local function child_of(node, kind)
@@ -56,7 +57,11 @@ local function references(buf, parser)
   api.nvim_buf_clear_namespace(buf, refs_ns, 0, -1)
   for _, node in ipairs(definitions(parser)) do
     local label, dest = child_of(node, 'link_label'), child_of(node, 'link_destination')
-    if label and dest then refs[label_key(text(label, buf))] = text(dest, buf) end
+    if label and dest then
+      local key = label_key(text(label, buf))
+      -- Markdown resolves duplicate labels to their first definition.
+      refs[key] = refs[key] or text(dest, buf)
+    end
     local row = node:range()
     api.nvim_buf_set_extmark(buf, refs_ns, row, 0, {})
   end

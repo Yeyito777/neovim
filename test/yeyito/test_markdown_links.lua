@@ -50,6 +50,20 @@ api.nvim_win_set_cursor(0,{10,2}); assert(m.open())
 eq(launches[#launches],{'xdg-open','https://example.com/$(touch_BAD);x'})
 api.nvim_win_set_cursor(0,{2,4}); assert(not m.open())
 api.nvim_win_set_cursor(0,{4,4}); assert(not m.open())
+-- Reference labels ignore case and the first definition wins. After
+-- deleting that definition the next one must take over.
+api.nvim_buf_set_lines(0,-1,-1,false,{
+  '', '[First][dup] and [Accent][árbol]', '',
+  '[dup]: https://first.test', '[DUP]: https://second.test', '[ÁRBOL]: https://accent.test',
+})
+api.nvim_win_set_cursor(0,{12,2}); assert(m.open())
+eq(launches[#launches][2],'https://first.test')
+api.nvim_win_set_cursor(0,{12,19}); assert(m.open())
+eq(launches[#launches][2],'https://accent.test')
+api.nvim_buf_set_lines(0,13,14,false,{})
+api.nvim_win_set_cursor(0,{12,2}); assert(m.open())
+eq(launches[#launches][2],'https://second.test')
+api.nvim_buf_set_lines(0,10,-1,false,{})
 vim.system = system
 api.nvim_win_set_cursor(0,{1,2}); m.toggle_link()
 api.nvim_buf_set_lines(0,0,0,false,{'Inserted heading',''})
