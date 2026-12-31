@@ -262,6 +262,34 @@ function M.redo()
   return op
 end
 
+--- A conflict can stop a batch halfway through. Keep the boundary between
+--- applied and undone steps, so retrying after fixing it never replays a
+--- successful step (or operates on a different file now at that path).
+local function batch(n, undo_one, redo_one)
+  local applied = n
+  local function undo()
+    while applied > 0 do
+      local ok, err = undo_one(applied)
+      if not ok then
+        return nil, err
+      end
+      applied = applied - 1
+    end
+    return true
+  end
+  local function redo()
+    while applied < n do
+      local ok, err = redo_one(applied + 1)
+      if not ok then
+        return nil, err
+      end
+      applied = applied + 1
+    end
+    return true
+  end
+  return undo, redo
+end
+
 --- Make the last `n` operations one: one u undoes them all.
 function M.combine(n, text)
   if n < 2 or #done < n then
@@ -274,28 +302,17 @@ function M.combine(n, text)
   for _ = 1, n do
     done[#done] = nil
   end
+  local undo, redo = batch(#ops, function(i)
+    return ops[i].undo()
+  end, function(i)
+    return ops[i].redo()
+  end)
   record({
     label = text or ops[#ops].label,
     before = ops[1].before,
     after = ops[#ops].after,
-    undo = function()
-      for i = #ops, 1, -1 do
-        local ok, err = ops[i].undo()
-        if not ok then
-          return nil, err
-        end
-      end
-      return true
-    end,
-    redo = function()
-      for _, op in ipairs(ops) do
-        local ok, err = op.redo()
-        if not ok then
-          return nil, err
-        end
-      end
-      return true
-    end,
+    undo = undo,
+    redo = redo,
   })
 end
 
@@ -315,16 +332,6 @@ function M.delete(items)
     end
   end
   local trashed, shown, paths = {}, {}, {}
-  local function put_back()
-    for i = #trashed, 1, -1 do
-      local ok, err = restore(trashed[i])
-      if not ok then
-        return nil, err
-      end
-    end
-    show_again(shown)
-    return true
-  end
   local failed
   for _, item in ipairs(items) do
     local closed = close_buffers(item.path)
@@ -341,10 +348,32 @@ function M.delete(items)
   if #trashed == 0 then
     return nil, failed
   end
+  local undo, redo = batch(#trashed, function(i)
+    return restore(trashed[i])
+  end, function(i)
+    local path = trashed[i].path
+    local closed = close_buffers(path)
+    local again, err = trash(path, items[i].dir)
+    if not again then
+      show_again(closed)
+      return nil, err
+    end
+    vim.list_extend(shown, closed)
+    trashed[i] = again
+    return true
+  end)
   record({
     label = label("delete", paths),
     before = paths[1],
-    undo = put_back,
+    undo = function()
+      local ok, err = undo()
+      if not ok then
+        return nil, err
+      end
+      show_again(shown)
+      shown = {}
+      return true
+    end,
     redo = function()
       for _, t in ipairs(trashed) do
         local why = M.unsaved(t.path)
@@ -352,16 +381,7 @@ function M.delete(items)
           return nil, why
         end
       end
-      for i, t in ipairs(trashed) do
-        shown = {}
-        vim.list_extend(shown, close_buffers(t.path))
-        local again, err = trash(t.path, items[i] and items[i].dir)
-        if not again then
-          return nil, err
-        end
-        trashed[i] = again
-      end
-      return true
+      return redo()
     end,
   })
   return paths, failed
@@ -411,28 +431,17 @@ function M.move(moves, verb)
   local paths = vim.tbl_map(function(m)
     return m.from
   end, moves)
+  local undo, redo = batch(#moves, function(i)
+    return rename(moves[i].to, moves[i].from)
+  end, function(i)
+    return rename(moves[i].from, moves[i].to)
+  end)
   record({
     label = label(verb or "move", paths),
     before = moves[1].from,
     after = moves[1].to,
-    undo = function()
-      for i = #moves, 1, -1 do
-        local ok, err = rename(moves[i].to, moves[i].from)
-        if not ok then
-          return nil, err
-        end
-      end
-      return true
-    end,
-    redo = function()
-      for _, m in ipairs(moves) do
-        local ok, err = rename(m.from, m.to)
-        if not ok then
-          return nil, err
-        end
-      end
-      return true
-    end,
+    undo = undo,
+    redo = redo,
   })
   return true
 end
