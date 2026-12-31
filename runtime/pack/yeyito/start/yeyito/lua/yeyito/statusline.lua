@@ -156,13 +156,25 @@ local function update_git(buf)
     return
   end
   entry.stamp = now
-  local cmd = { "git", "-C", vim.fs.dirname(file), "--no-pager", "diff", "--no-color", "--no-ext-diff", "-U0", "--", file }
-  pcall(vim.system, cmd, { text = true }, function(res)
+  local cmd = {
+    "git", "-C", vim.fs.dirname(file), "--no-pager", "--literal-pathspecs",
+    "diff", "--no-color", "--no-ext-diff", "-U0", "--", file,
+  }
+  local started = pcall(vim.system, cmd, { text = true }, function(res)
+    if entry.stamp ~= now or git[buf] ~= entry then
+      return -- another write, rename or wipe overtook this diff
+    end
+    if res.code ~= 0 then
+      entry.stamp = nil -- retry on the next refresh
+    end
     entry.diff = res.code == 0 and parse_diff(res.stdout or "") or ""
     vim.schedule(function()
       vim.cmd.redrawstatus({ bang = true })
     end)
   end)
+  if not started then
+    entry.stamp, entry.diff = nil, ""
+  end
 end
 
 local function diagnostics(buf)
@@ -214,7 +226,7 @@ function M.render()
   local name = mode_names[api.nvim_get_mode().mode] or api.nvim_get_mode().mode
   local kind = mode_kinds[name] or "normal"
   local info = git[buf]
-  local branch = info and info.branch and info.branch ~= "" and (" \u{e0a0} " .. info.branch .. " ") or ""
+  local branch = info and info.branch and info.branch ~= "" and (" \u{e0a0} " .. info.branch:gsub("%%", "%%%%") .. " ") or ""
   local diff = info and info.diff or ""
   local b = branch .. ((branch ~= "" and diff ~= "") and "│" or "")
 
